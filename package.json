@@ -1,0 +1,57 @@
+{
+  "name": "mastra-test-03",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "mastra dev",
+    "build": "mastra build",
+    "start": "mastra start"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "@mastra/core": "^1.28.0",
+    "@mastra/duckdb": "^1.2.0",
+    "@mastra/evals": "^1.2.1",
+    "@mastra/libsql": "^1.9.0",
+    "@mastra/mcp": "^1.3.0",
+    "@mastra/loggers": "^1.1.1",
+    "@mastra/memory": "^1.17.1",
+    "@mastra/observability": "^1.10.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "mastra": "^1.6.3",
+    "typescript": "^6.0.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "@mastra/auth-auth0": "link:../../work/mastra/auth/auth0",
+      "@mastra/auth-better-auth": "link:../../work/mastra/auth/better-auth",
+      "@mastra/auth-okta": "link:../../work/mastra/auth/okta",
+      "@mastra/auth-workos": "link:../../work/mastra/auth/workos",
+      "@mastra/auth-cloud": "link:../../work/mastra/auth/cloud",
+      "@mastra/core": "link:../../work/mastra/packages/core",
+      "@mastra/duckdb": "link:../../work/mastra/stores/duckdb",
+      "@mastra/editor": "link:../../work/mastra/packages/editor",
+      "@mastra/loggers": "link:../../work/mastra/packages/loggers",
+      "@mastra/voice-openai": "link:../../work/mastra/voice/openai",
+      "@mastra/memory": "link:../../work/mastra/packages/memory",
+      "@mastra/client-js": "link:../../work/mastra/client-sdks/client-js",
+      "@mastra/mcp": "link:../../work/mastra/packages/mcp",
+      "@mastra/libsql": "link:../../work/mastra/stores/libsql",
+      "@mastra/observability": "link:../../work/mastra/observability/mastra",
+      "@mastra/evals": "link:../../work/mastra/packages/evals",
+      "@mastra/auth-studio": "link:../../work/mastra/auth/studio",
+      "mastra": "link:../../work/mastra/packages/cli"
+    }
+  }
+}
