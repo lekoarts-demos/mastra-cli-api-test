@@ -5,6 +5,7 @@ set -u
 # Override with:
 #   CLI="node /path/to/mastra/packages/cli/dist/index.js" ./test-mastra-api-cli.sh
 #   API_URL="http://localhost:4111" ./test-mastra-api-cli.sh
+#   CLI_AUTH_TOKEN="cli-test-token" ./test-mastra-api-cli.sh
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
@@ -21,8 +22,10 @@ CREATED_DATASET_ID=""
 PASS_COUNT=0
 FAIL_COUNT=0
 EXPECTED_FAIL_COUNT=0
+SKIP_COUNT=0
 FAILED_LABELS=()
 UNEXPECTED_PASS_LABELS=()
+SKIPPED_LABELS=()
 
 json_get() {
   node -e '
@@ -52,6 +55,35 @@ try {
   if (preferred?.id) process.stdout.write(String(preferred.id));
 } catch {}
 '
+}
+
+json_find_trace_id() {
+  node -e '
+try {
+  const input = require("fs").readFileSync(0, "utf8");
+  const parsed = JSON.parse(input);
+  const traces = Array.isArray(parsed.data) ? parsed.data : [];
+  const trace = traces.find(item => item?.id || item?.traceId) ?? traces[0];
+  const traceId = trace?.id ?? trace?.traceId;
+  if (traceId) process.stdout.write(String(traceId));
+} catch {}
+'
+}
+
+json_array_length() {
+  node -e '
+try {
+  const input = require("fs").readFileSync(0, "utf8");
+  const parsed = JSON.parse(input);
+  const value = process.argv[1].split(".").filter(Boolean).reduce((current, segment) => {
+    if (Array.isArray(current)) return current[Number(segment)];
+    return current?.[segment];
+  }, parsed);
+  process.stdout.write(String(Array.isArray(value) ? value.length : 0));
+} catch {
+  process.stdout.write("0");
+}
+' "$1"
 }
 
 run_cmd() {
@@ -108,15 +140,44 @@ run_expected_fail() {
   return 0
 }
 
+skip_cmd() {
+  local label="$1"
+  local reason="$2"
+
+  echo "Skipping $label because $reason."
+  SKIP_COUNT=$((SKIP_COUNT + 1))
+  SKIPPED_LABELS+=("$label: $reason")
+}
+
 api() {
+  if [ -n "${CLI_AUTH_TOKEN:-}" ]; then
+    # shellcheck disable=SC2086
+    $CLI api --url "$API_URL" --header "Authorization: Bearer $CLI_AUTH_TOKEN" "$@"
+    return
+  fi
+
+  # shellcheck disable=SC2086
+  $CLI api --url "$API_URL" "$@"
+}
+
+api_no_auth() {
   # shellcheck disable=SC2086
   $CLI api --url "$API_URL" "$@"
 }
 
 require_server() {
-  if ! curl -fsS "$API_URL/api/system/api-schema" >/dev/null 2>&1; then
+  local curl_args=(-fsS)
+  if [ -n "${CLI_AUTH_TOKEN:-}" ]; then
+    curl_args+=(--header "Authorization: Bearer $CLI_AUTH_TOKEN")
+  fi
+
+  if ! curl "${curl_args[@]}" "$API_URL/api/system/api-schema" >/dev/null 2>&1; then
     echo "Mastra server is not reachable at $API_URL."
-    echo "Start it in another terminal with: pnpm dev"
+    if [ -n "${CLI_AUTH_TOKEN:-}" ]; then
+      echo "Start it in another terminal with: CLI_AUTH_TOKEN=... pnpm dev"
+    else
+      echo "Start it in another terminal with: pnpm dev"
+    fi
     exit 1
   fi
 }
@@ -125,6 +186,10 @@ require_server
 
 echo "Using CLI: $CLI"
 echo "Using API: $API_URL"
+if [ -n "${CLI_AUTH_TOKEN:-}" ]; then
+  echo "Using auth header: Authorization: Bearer <redacted>"
+  run_expected_fail "agent list without auth header" api_no_auth agent list --pretty
+fi
 
 run_cmd "agent list" api agent list --pretty
 run_cmd "agent get" api agent get weather-agent --pretty
@@ -141,7 +206,7 @@ if [ -n "$RUN_ID" ]; then
   run_cmd "workflow run cancel" api workflow run cancel weather-workflow "$RUN_ID" --pretty
   run_expected_fail "workflow run resume non-suspended run" api workflow run resume weather-workflow "$RUN_ID" '{"resumeData":{"approved":true}}' --pretty
 else
-  echo "Skipping workflow run get/cancel/resume because no runId was captured."
+  skip_cmd "workflow run get/cancel/resume" "no runId was captured"
 fi
 
 run_cmd "tool list" api tool list --pretty
@@ -166,13 +231,15 @@ run_cmd "memory current get" api memory current get "{\"threadId\":\"$THREAD_ID\
 run_cmd "memory current update" api memory current update "{\"threadId\":\"$THREAD_ID\",\"agentId\":\"weather-agent\",\"resourceId\":\"user_123\",\"workingMemory\":\"Remember this CLI test.\"}" --pretty
 run_cmd "memory status" api memory status '{"agentId":"weather-agent"}' --pretty
 
-if run_cmd "trace list" api trace list --pretty; then
-  TRACE_ID="$(printf '%s' "$LAST_OUTPUT" | json_get 'data.0.id')"
+run_cmd "agent run for trace capture" api agent run weather-agent '{"messages":"Create a trace for CLI smoke testing."}' --timeout 120000 --pretty
+sleep 1
+if run_cmd "trace list" api trace list '{"page":0,"perPage":10}' --pretty; then
+  TRACE_ID="$(printf '%s' "$LAST_OUTPUT" | json_find_trace_id)"
 fi
 if [ -n "$TRACE_ID" ]; then
   run_cmd "trace get" api trace get "$TRACE_ID" --pretty
 else
-  echo "Skipping trace get because no trace id was captured."
+  skip_cmd "trace get" "no trace id was captured"
 fi
 run_cmd "log list" api log list '{"page":0,"perPage":5}' --pretty
 
@@ -185,19 +252,26 @@ if run_cmd "dataset list" api dataset list --pretty; then
 fi
 if [ -n "$DATASET_ID" ]; then
   run_cmd "dataset get" api dataset get "$DATASET_ID" --pretty
-  run_cmd "dataset items" api dataset items "$DATASET_ID" --pretty
-  run_cmd "experiment list" api experiment list "$DATASET_ID" --pretty
-  if run_cmd "experiment run" api experiment run "$DATASET_ID" '{"targetType":"agent","targetId":"weather-agent"}' --pretty; then
-    EXPERIMENT_ID="$(printf '%s' "$LAST_OUTPUT" | json_get 'data.experimentId')"
+  DATASET_ITEM_COUNT=0
+  if run_cmd "dataset items" api dataset items "$DATASET_ID" --pretty; then
+    DATASET_ITEM_COUNT="$(printf '%s' "$LAST_OUTPUT" | json_array_length 'data')"
   fi
-  if [ -n "$EXPERIMENT_ID" ]; then
-    run_cmd "experiment get" api experiment get "$DATASET_ID" "$EXPERIMENT_ID" --pretty
-    run_cmd "experiment results" api experiment results "$DATASET_ID" "$EXPERIMENT_ID" --pretty
+  run_cmd "experiment list" api experiment list "$DATASET_ID" --pretty
+  if [ "$DATASET_ITEM_COUNT" -gt 0 ]; then
+    if run_cmd "experiment run" api experiment run "$DATASET_ID" '{"targetType":"agent","targetId":"weather-agent"}' --pretty; then
+      EXPERIMENT_ID="$(printf '%s' "$LAST_OUTPUT" | json_get 'data.experimentId')"
+    fi
+    if [ -n "$EXPERIMENT_ID" ]; then
+      run_cmd "experiment get" api experiment get "$DATASET_ID" "$EXPERIMENT_ID" --pretty
+      run_cmd "experiment results" api experiment results "$DATASET_ID" "$EXPERIMENT_ID" --pretty
+    else
+      skip_cmd "experiment get/results" "no experiment id was captured"
+    fi
   else
-    echo "Skipping experiment get/results because no experiment id was captured."
+    skip_cmd "experiment run/get/results" "dataset has no items"
   fi
 else
-  echo "Skipping dataset get/items and experiment commands because no dataset id was captured."
+  skip_cmd "dataset get/items and experiment commands" "no dataset id was captured"
 fi
 
 if run_cmd "dataset create" api dataset create "{\"name\":\"cli-script-dataset-$(date +%s)\",\"description\":\"Created by CLI smoke script\"}" --pretty; then
@@ -213,7 +287,12 @@ echo
 echo "Summary"
 echo "  Passed:            $PASS_COUNT"
 echo "  Expected failures: $EXPECTED_FAIL_COUNT"
+echo "  Skipped:           $SKIP_COUNT"
 echo "  Unexpected fails:  $FAIL_COUNT"
+if [ "${#SKIPPED_LABELS[@]}" -gt 0 ]; then
+  echo "  Skipped commands:"
+  printf '    - %s\n' "${SKIPPED_LABELS[@]}"
+fi
 if [ "${#FAILED_LABELS[@]}" -gt 0 ]; then
   echo "  Failed commands:"
   printf '    - %s\n' "${FAILED_LABELS[@]}"

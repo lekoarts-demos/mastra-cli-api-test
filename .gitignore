@@ -10,3 +10,4 @@ dist
 .vercel
 pnpm-lock.yaml
 src/mastra/public
+.mastra-project.json

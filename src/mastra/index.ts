@@ -24,6 +24,17 @@ export const mastra = new Mastra({
       observability: await new DuckDBStore().getStore('observability'),
     }
   }),
+  server: {
+    middleware: process.env.CLI_AUTH_TOKEN
+      ? async (c, next) => {
+          if (c.req.header('authorization') !== `Bearer ${process.env.CLI_AUTH_TOKEN}`) {
+            return c.json({ error: 'Unauthorized' }, 401);
+          }
+
+          await next();
+        }
+      : [],
+  },
   logger: new PinoLogger({
     name: 'Mastra',
     level: 'info',
