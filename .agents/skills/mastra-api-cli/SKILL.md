@@ -7,14 +7,14 @@ allowed-tools: Bash(*) Read
 
 # Mastra API CLI Skill
 
-Use the local workspace `mastra api` CLI as a machine-readable HTTP client for Mastra resources. Prefer fast, focused commands and compact JSON projections. Treat the installed CLI and server schema as the source of truth when discovery is needed.
+Use the `mastra api` CLI as a machine-readable HTTP client for Mastra resources. Prefer fast, focused commands and compact JSON projections. Treat the installed CLI and server schema as the source of truth when discovery is needed.
 
 ## Setup
 
 Use only the workspace CLI build. Do not use global binaries or package-manager shims.
 
 ```bash
-CLI="node ../../work/mastra/packages/cli/dist/index.js"
+CLI="npx mastra@alpha"
 MASTRA_URL="${MASTRA_URL:-http://localhost:4111}"
 ```
 
